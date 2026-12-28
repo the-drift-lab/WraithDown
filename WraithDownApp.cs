@@ -44,6 +44,7 @@ namespace WraithDownApp
                 return;
             }
 
+            RegisterFileAssociation();
             CreateShortcutsOnFirstRun();
 
             // Bring up the bundled Ghostwriter inference server in the background.
@@ -157,6 +158,34 @@ namespace WraithDownApp
             link.IconLocation = targetExe + ",0";
             link.Save();
             System.Runtime.InteropServices.Marshal.ReleaseComObject(shell);
+        }
+
+        static void RegisterFileAssociation()
+        {
+            try
+            {
+                string exePath = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                if (string.IsNullOrEmpty(exePath)) return;
+                // HKCU\Software\Classes\.md
+                using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Classes\.md"))
+                    if (key != null)
+                        key.SetValue("", "WraithDown.Markdown", Microsoft.Win32.RegistryValueKind.String);
+                using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Classes\WraithDown.Markdown\shell\open\command"))
+                    if (key != null)
+                        key.SetValue("", "\"" + exePath + "\" \"%1\"", Microsoft.Win32.RegistryValueKind.String);
+                using (var icon = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Classes\WraithDown.Markdown\DefaultIcon"))
+                    if (icon != null)
+                        icon.SetValue("", "\"" + exePath + "\",0", Microsoft.Win32.RegistryValueKind.String);
+
+                // Notify shell of change so new associations take effect immediately.
+                var shChange = typeof(Microsoft.Win32.Registry).Assembly.GetType("Microsoft.Win32.NativeMethods");
+                if (shChange != null)
+                {
+                    dynamic shc = Activator.CreateInstance(shChange);
+                    try { shc.SHChangeNotify(0x8000000, 0, IntPtr.Zero, IntPtr.Zero); } catch { }
+                }
+            }
+            catch { /* association registration is best-effort */ }
         }
 
         public static string AppDataDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WraithDown"); } }
