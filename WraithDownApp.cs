@@ -30,6 +30,8 @@ namespace WraithDownApp
                 catch { }
             }
 
+            AppDomain.CurrentDomain.AssemblyResolve += ResolveEmbeddedAssembly;
+
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             try
@@ -41,6 +43,8 @@ namespace WraithDownApp
                 MessageBox.Show("Failed to load WebView2 loader: " + ex.Message);
                 return;
             }
+
+            CreateShortcutsOnFirstRun();
 
             // Bring up the bundled Ghostwriter inference server in the background.
             ThreadPool.QueueUserWorkItem(_ => GhostwriterServer.EnsureRunning());
@@ -63,8 +67,96 @@ namespace WraithDownApp
             if (File.Exists(loaderPath)) Environment.SetEnvironmentVariable("WEBVIEW2_LOADER_PATH", loaderPath);
 
             // Ensure WebView2 user data folder exists and is accessible.
-            string userDataFolder = Program.AppDataDir;
-            Directory.CreateDirectory(userDataFolder);
+            Directory.CreateDirectory(Program.AppDataDir);
+        }
+
+        internal static readonly string[] EmbeddedRuntimeDlls = {
+            "runtime/Microsoft.Web.WebView2.WinForms.dll",
+            "runtime/Microsoft.Web.WebView2.Core.dll",
+            "runtime/WebView2Loader.dll"
+        };
+
+        /// <summary>Extracts the managed WebView2 assemblies embedded in this exe into a stable folder, once.</summary>
+        static string RuntimeLibDir
+        {
+            get
+            {
+                string dir = Path.Combine(Program.AppDataDir, "runtime");
+                Directory.CreateDirectory(dir);
+                foreach (string resName in EmbeddedRuntimeDlls)
+                {
+                    string leaf = resName.Substring(resName.LastIndexOf('/') + 1);
+                    string dest = Path.Combine(dir, leaf);
+                    if (!File.Exists(dest))
+                        ExtractResourceToFile(resName, dest);
+                }
+                return dir;
+            }
+        }
+
+        static void ExtractResourceToFile(string resourceName, string dest)
+        {
+            using (Stream rs = typeof(Program).Assembly.GetManifestResourceStream(resourceName))
+            {
+                if (rs == null) throw new FileNotFoundException("Embedded resource not found: " + resourceName);
+                using (FileStream fs = File.Create(dest))
+                    rs.CopyTo(fs);
+            }
+        }
+
+        static System.Reflection.Assembly ResolveEmbeddedAssembly(object sender, ResolveEventArgs args)
+        {
+            try
+            {
+                string simpleName = new System.Reflection.AssemblyName(args.Name).Name;
+                foreach (string resName in EmbeddedRuntimeDlls)
+                {
+                    string leaf = Path.GetFileNameWithoutExtension(resName);
+                    if (string.Equals(leaf, simpleName, StringComparison.OrdinalIgnoreCase))
+                        return System.Reflection.Assembly.LoadFrom(Path.Combine(RuntimeLibDir, leaf + ".dll"));
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        static readonly string[] ShortcutNames = { "WraithDown" };
+
+        /// <summary>Creates Desktop and Start Menu shortcuts pointing at this exe on first run (self-contained install).</summary>
+        static void CreateShortcutsOnFirstRun()
+        {
+            try
+            {
+                string exePath = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                var locations = new List<string>
+                {
+                    Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs")
+                };
+                foreach (string dir in locations)
+                {
+                    try
+                    {
+                        string lnk = Path.Combine(dir, ShortcutNames[0] + ".lnk");
+                        if (!File.Exists(lnk)) CreateShortcut(lnk, exePath);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
+        static void CreateShortcut(string lnkPath, string targetExe)
+        {
+            Type shellType = System.Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType == null) return;
+            dynamic shell = Activator.CreateInstance(shellType);
+            dynamic link = shell.CreateShortcut(lnkPath);
+            link.TargetPath = targetExe;
+            link.WorkingDirectory = Path.GetDirectoryName(targetExe);
+            link.IconLocation = targetExe + ",0";
+            link.Save();
+            System.Runtime.InteropServices.Marshal.ReleaseComObject(shell);
         }
 
         public static string AppDataDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WraithDown"); } }

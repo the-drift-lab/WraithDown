@@ -55,7 +55,9 @@ def build_exe(bundle_model: str | None = None, dll_dir: str | None = None) -> st
         "/resource:" + os.path.abspath(os.path.join(ROOT_DIR, "web", "vendor", "katex", "katex.min.js")) + ",vendor/katex/katex.min.js",
         "/resource:" + os.path.abspath(os.path.join(ROOT_DIR, "web", "vendor", "katex", "auto-render.min.js")) + ",vendor/katex/auto-render.min.js",
         "/resource:" + os.path.abspath(os.path.join(ROOT_DIR, "web", "vendor", "katex", "katex.min.css")) + ",vendor/katex/katex.min.css",
-        "/res:" + os.path.join(ref_dir, "WebView2Loader.dll"),
+        "/resource:" + os.path.abspath(os.path.join(ref_dir, "WebView2Loader.dll")) + ",runtime/WebView2Loader.dll",
+        "/resource:" + os.path.abspath(os.path.join(ref_dir, "Microsoft.Web.WebView2.WinForms.dll")) + ",runtime/Microsoft.Web.WebView2.WinForms.dll",
+        "/resource:" + os.path.abspath(os.path.join(ref_dir, "Microsoft.Web.WebView2.Core.dll")) + ",runtime/Microsoft.Web.WebView2.Core.dll",
         os.path.join(ROOT_DIR, "WraithDownApp.cs"),
     ]
 
