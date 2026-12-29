@@ -1,7 +1,7 @@
 ; Inno Setup script for WraithDown installer
 
 #define MyAppName "WraithDown"
-#define MyAppVersion "1.0.6"
+#define MyAppVersion "1.0.9"
 #define MyAppPublisher "Drift Lab"
 #define MyAppURL "https://github.com/the-drift-lab/WraithDown"
 #define MyAppExeName "WraithDown.exe"

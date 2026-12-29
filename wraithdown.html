@@ -226,10 +226,10 @@
       height: 100%;
       overflow-y: auto;
       position: relative;
-      transition: width 0.1s ease;
+      min-width: 140px;
     }
     #editor-pane {
-      width: 50%;
+      flex: 1 1 0;
       background: var(--bg-base);
       border-right: 1px solid var(--border-subtle);
       display: flex;
@@ -256,7 +256,7 @@
 
     /* Preview Pane (Live Rendered HTML) */
     #preview-pane {
-      width: 50%;
+      flex: 1 1 0;
       background: var(--bg-surface);
       padding: 28px 36px;
       overflow-y: auto;
@@ -709,9 +709,15 @@
     /* Library sidebar */
     /* Vertical drag splitters between panes */
     .v-splitter {
-      width: 5px; flex: none; cursor: col-resize; background: transparent; z-index: 5;
-      transition: background 0.12s ease;
+      width: 6px; flex: 0 0 6px; cursor: col-resize; background: transparent; z-index: 5;
+      position: relative; transition: background 0.12s ease;
     }
+    .v-splitter::after {
+      content: ''; position: absolute; top: 50%; left: 2px; width: 2px; height: 28px;
+      transform: translateY(-50%); border-radius: 2px; background: var(--border-subtle);
+      opacity: 0; transition: opacity 0.12s ease;
+    }
+    .v-splitter:hover::after, .v-splitter.dragging::after { opacity: 1; background: var(--accent); }
     .v-splitter:hover, .v-splitter.dragging { background: var(--accent-glow); }
 
     #library-panel {
@@ -1013,8 +1019,8 @@
         <!-- Update Manager Section -->
         <hr style="border:0; height:1px; background:#2a2a2e; margin:8px 0;">
         <h3 style="margin-top:4px; font-size:15px; color:#b8bcc4;">🔄 App Updates</h3>
-        <p id="update-status" style="font-size:12.5px; color:#9a9aa2; margin:0 0 6px;">Checking for updates...</p>
-        <button class="btn btn-secondary" id="btn-check-updates" style="width:auto; padding:4px 12px; font-size:13px;" disabled>Check Now</button>
+        <p id="update-status" style="font-size:12.5px; color:#9a9aa2; margin:0 0 6px;">Current version: v1.0.9</p>
+        <button class="btn btn-secondary" id="btn-check-updates" style="width:auto; padding:4px 12px; font-size:13px;">Check Now</button>
       </div>
       <div class="modal-footer">
         <button class="btn btn-primary" id="btn-save-settings">Save Settings</button>
@@ -1342,7 +1348,79 @@ When evaluating response curves across multiple inhibitor concentrations, precis
         pollGhostStatus();
       }
 
-      // 2. View Controller
+      // 2. View Controller & Workspace Layout
+      const APP_VERSION = '1.0.9';
+      const GITHUB_REPO = 'the-drift-lab/WraithDown';
+
+      function getOrderedPanes() {
+        const all = [libraryPanel, editorPane, previewPane, chatSidebar].filter(Boolean);
+        return all.sort((a, b) => (parseInt(a.style.order, 10) || 0) - (parseInt(b.style.order, 10) || 0));
+      }
+
+      function isPaneVisible(el) {
+        if (!el || el.classList.contains('collapsed')) return false;
+        return window.getComputedStyle(el).display !== 'none';
+      }
+
+      function updateSplitters() {
+        const splitters = [
+          document.getElementById('split-lib-editor'),
+          document.getElementById('split-editor-preview'),
+          document.getElementById('split-preview-chat')
+        ].filter(Boolean);
+        const ordered = getOrderedPanes();
+        // Only show a splitter if there is a visible pane to its left and right,
+        // and avoid showing duplicate splitters between the same pair of visible panes.
+        let prevVisibleRight = null;
+        for (const sp of splitters) {
+          const spOrder = parseInt(sp.style.order, 10) || 0;
+          let leftPane = null;
+          let rightPane = null;
+          for (const p of ordered) {
+            const pOrder = parseInt(p.style.order, 10) || 0;
+            if (!isPaneVisible(p)) continue;
+            if (pOrder < spOrder) leftPane = p;
+            else if (pOrder > spOrder && !rightPane) rightPane = p;
+          }
+          const valid = Boolean(leftPane && rightPane && rightPane !== prevVisibleRight);
+          sp.style.display = valid ? 'block' : 'none';
+          if (valid) prevVisibleRight = rightPane;
+        }
+      }
+
+      function resetPaneWidths() {
+        if (editorPane) { editorPane.style.flex = '1 1 0'; editorPane.style.width = ''; }
+        if (previewPane) { previewPane.style.flex = '1 1 0'; previewPane.style.width = ''; }
+        if (libraryPanel) { libraryPanel.style.flex = 'none'; libraryPanel.style.width = '230px'; }
+        if (chatSidebar) { chatSidebar.style.flex = ''; chatSidebar.style.width = ''; }
+      }
+
+      function applyPaneOrder(order) {
+        const panes = {
+          library: libraryPanel,
+          editor: editorPane,
+          preview: previewPane
+        };
+        const parts = (order || 'library-editor-preview').split('-');
+        if (parts.length !== 3 || !['library', 'editor', 'preview'].every(k => parts.includes(k))) return;
+
+        // Assign explicit flex order to every pane AND every splitter so splitters
+        // always stay cleanly between adjacent panes (1,2,3,4,5,6,7).
+        parts.forEach((key, idx) => {
+          if (panes[key]) panes[key].style.order = String(idx * 2 + 1);
+        });
+        const sp1 = document.getElementById('split-lib-editor');
+        const sp2 = document.getElementById('split-editor-preview');
+        const sp3 = document.getElementById('split-preview-chat');
+        if (sp1) sp1.style.order = '2';
+        if (sp2) sp2.style.order = '4';
+        if (sp3) sp3.style.order = '6';
+        if (chatSidebar) chatSidebar.style.order = '7';
+
+        resetPaneWidths();
+        updateSplitters();
+      }
+
       function setViewMode(mode) {
         viewSplit.classList.toggle('active', mode === 'split');
         viewEditor.classList.toggle('active', mode === 'editor');
@@ -1350,20 +1428,25 @@ When evaluating response curves across multiple inhibitor concentrations, precis
 
         if (mode === 'split') {
           editorPane.style.display = 'flex';
-          editorPane.style.width = '50%';
+          editorPane.style.flex = '1 1 0';
+          editorPane.style.width = '';
           previewPane.style.display = 'block';
-          previewPane.style.width = '50%';
+          previewPane.style.flex = '1 1 0';
+          previewPane.style.width = '';
           renderPreview();
         } else if (mode === 'editor') {
           editorPane.style.display = 'flex';
-          editorPane.style.width = '100%';
+          editorPane.style.flex = '1 1 0';
+          editorPane.style.width = '';
           previewPane.style.display = 'none';
         } else if (mode === 'preview') {
           editorPane.style.display = 'none';
           previewPane.style.display = 'block';
-          previewPane.style.width = '100%';
+          previewPane.style.flex = '1 1 0';
+          previewPane.style.width = '';
           renderPreview();
         }
+        updateSplitters();
         try { localStorage.setItem(STORAGE_KEYS.VIEW, mode); } catch (_) {}
       }
 
@@ -1650,6 +1733,7 @@ When evaluating response curves across multiple inhibitor concentrations, precis
       function setLibraryOpen(open) {
         libraryPanel.classList.toggle('collapsed', !open);
         btnLibraryToggle.classList.toggle('active', open);
+        updateSplitters();
         if (open) refreshLibraryList(libraryFilter.value);
       }
 
@@ -2141,6 +2225,8 @@ Provide clean markdown output that can be directly accepted and injected into th
             settingsLineHeight.value = lineH;
           }
 
+          const savedOrder = localStorage.getItem(STORAGE_KEYS.PANE_ORDER);
+          if (savedOrder) settingsPaneOrder.value = savedOrder;
           applyPaneOrder(settingsPaneOrder.value);
 
           const endpoint = localStorage.getItem(STORAGE_KEYS.ENDPOINT);
@@ -2151,6 +2237,7 @@ Provide clean markdown output that can be directly accepted and injected into th
             chatSidebar.classList.add('collapsed');
             btnToggleChat.classList.remove('active');
           }
+          updateSplitters();
         } catch (_) {}
       }
 
@@ -2255,6 +2342,7 @@ Provide clean markdown output that can be directly accepted and injected into th
           chatSidebar.classList.toggle('collapsed');
           const isVisible = !chatSidebar.classList.contains('collapsed');
           btnToggleChat.classList.toggle('active', isVisible);
+          updateSplitters();
           try { localStorage.setItem(STORAGE_KEYS.SIDEBAR, isVisible ? 'visible' : 'hidden'); } catch (_) {}
         });
 
@@ -2270,45 +2358,74 @@ Provide clean markdown output that can be directly accepted and injected into th
         optExportPdf.addEventListener('click', () => { exportMenu.classList.remove('show'); exportDocument('pdf'); });
         optExportHtml.addEventListener('click', () => { exportMenu.classList.remove('show'); exportDocument('html'); });
 
-        // Settings Modal
+        // Settings Modal & Update Checker
+        function isNewerSemver(remoteVer, localVer) {
+          const r = String(remoteVer || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+          const l = String(localVer || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+          for (let i = 0; i < Math.max(r.length, l.length); i++) {
+            if ((r[i] || 0) > (l[i] || 0)) return true;
+            if ((r[i] || 0) < (l[i] || 0)) return false;
+          }
+          return false;
+        }
+
+        let updateCheckedOnce = false;
+        async function checkForAppUpdates(interactive) {
+          if (!updateStatusEl) return;
+          updateStatusEl.textContent = `Checking for updates (current: v${APP_VERSION})...`;
+          if (btnCheckUpdates) btnCheckUpdates.disabled = true;
+          try {
+            const resp = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
+              headers: { 'Accept': 'application/vnd.github+json' }
+            });
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const data = await resp.json();
+            const latestTag = data.tag_name || '';
+            if (latestTag && isNewerSemver(latestTag, APP_VERSION)) {
+              updateStatusEl.textContent = `New version available: ${latestTag} (you have v${APP_VERSION})`;
+              if (interactive && data.html_url && confirm(`WraithDown ${latestTag} is available.\n\nOpen the GitHub Releases page?`)) {
+                window.open(data.html_url, '_blank');
+              }
+            } else {
+              updateStatusEl.textContent = `Up to date (v${APP_VERSION})`;
+            }
+          } catch (_) {
+            updateStatusEl.textContent = `Offline — current version v${APP_VERSION}`;
+          } finally {
+            if (btnCheckUpdates) btnCheckUpdates.disabled = false;
+          }
+        }
+
         btnSettingsOpen.addEventListener('click', () => {
+          // Sync model dropdown to currentModel when opening
+          const hasOpt = Array.from(settingsModelDropdown.options).some(o => o.value === currentModel);
+          if (hasOpt) {
+            settingsModelDropdown.value = currentModel;
+            customModelGroup.style.display = 'none';
+          } else {
+            settingsModelDropdown.value = 'custom';
+            settingsCustomModel.value = currentModel;
+            customModelGroup.style.display = 'flex';
+          }
           settingsModal.classList.add('show');
+          if (!updateCheckedOnce) {
+            updateCheckedOnce = true;
+            checkForAppUpdates(false);
+          }
         });
         btnCloseSettings.addEventListener('click', () => settingsModal.classList.remove('show'));
+        settingsModal.addEventListener('click', (e) => {
+          if (e.target === settingsModal) settingsModal.classList.remove('show');
+        });
+        if (btnCheckUpdates) {
+          btnCheckUpdates.addEventListener('click', () => checkForAppUpdates(true));
+        }
         settingsModelDropdown.addEventListener('change', () => {
           customModelGroup.style.display = settingsModelDropdown.value === 'custom' ? 'flex' : 'none';
         });
-        // Update Manager: load and auto-check on first open
-        let updateCheckLoaded = false;
-        btnSaveSettings.addEventListener('click', async () => {
-          if (!updateCheckLoaded) {
-            try { await import('./web/update-check.js'); } catch (e) {}
-            updateCheckLoaded = true;
-            
-            // Auto-check in background without blocking UI
-            setTimeout(async () => {
-              const savedVersion = localStorage.getItem('wraithdown_version_v4') || '1.0.0';
-              try {
-                await window.checkForWraithdownUpdates();
-                updateStatusEl.textContent += ' — Up to date!';
-              } catch (e) {}
-            }, 200);
-          }
-        });
 
-          // Original save handler continues below...
-                  updateStatusEl.textContent = 'Unable to check version from server.';
-                }
-              } catch (e) {
-                updateStatusEl.textContent = 'Update checker failed to load.';
-              }
-            }, 200);
-          }
-        });
-
-        // Original save handler continues below...
-        btnSaveSettings.addEventListener('click', async () => {
-          const chosen = settingsModelDropdown.value;
+        btnSaveSettings.addEventListener('click', () => {
+          let chosen = settingsModelDropdown.value;
           if (chosen === 'custom') {
             chosen = settingsCustomModel.value.trim() || '__local__';
           }
@@ -2317,8 +2434,10 @@ Provide clean markdown output that can be directly accepted and injected into th
           editorTextarea.style.fontFamily = settingsFontFamily.value;
           editorTextarea.style.fontSize = settingsFontSize.value;
           editorTextarea.style.lineHeight = settingsLineHeight.value;
+          applyPaneOrder(settingsPaneOrder.value);
 
           try {
+            localStorage.setItem(STORAGE_KEYS.MODEL, chosen);
             localStorage.setItem(STORAGE_KEYS.FONT_FAMILY, settingsFontFamily.value);
             localStorage.setItem(STORAGE_KEYS.FONT_SIZE, settingsFontSize.value);
             localStorage.setItem(STORAGE_KEYS.LINE_HEIGHT, settingsLineHeight.value);
@@ -2369,18 +2488,10 @@ Provide clean markdown output that can be directly accepted and injected into th
         // File Open
         btnOpenFile.addEventListener('click', () => fileInput.click());
 
-        function applyPaneOrder(order) {
-          const panes = { library: document.getElementById('library-panel'), editor: document.getElementById('editor-pane'), preview: document.getElementById('preview-pane') };
-          const parts = order.split('-');
-          if (parts.length !== 3 || !['library', 'editor', 'preview'].every(k => panes[k])) return;
-          // Assign flex order so resizers sit next to their pane pair regardless of ordering
-          for (const [key, el] of Object.entries(panes)) {
-            const idx = parts.indexOf(key);
-            if (idx >= 0) el.style.order = idx * 2 + 1;
-          }
-        }
-
-        settingsPaneOrder.addEventListener('change', () => { applyPaneOrder(settingsPaneOrder.value); });
+        settingsPaneOrder.addEventListener('change', () => {
+          applyPaneOrder(settingsPaneOrder.value);
+          try { localStorage.setItem(STORAGE_KEYS.PANE_ORDER, settingsPaneOrder.value); } catch (_) {}
+        });
         fileInput.addEventListener('change', async (e) => {
           const file = e.target.files && e.target.files[0];
           if (!file) return;
@@ -2463,6 +2574,7 @@ Provide clean markdown output that can be directly accepted and injected into th
           else if (ctrl && e.altKey && e.key.toLowerCase() === 'e') { e.preventDefault(); exportDocument(lastExportFormat || 'md'); }
           else if (e.key === 'F5') { e.preventDefault(); setPresentation(!document.body.classList.contains('presentation')); }
           else if (e.key === 'Escape') {
+            settingsModal.classList.remove('show');
             findModal.classList.remove('show');
             guideModal.classList.remove('show');
             hideContextMenu();
@@ -2481,40 +2593,74 @@ Provide clean markdown output that can be directly accepted and injected into th
         renderTagBar();
         refreshLibraryList('');
 
-        // Draggable pane splitters (library | editor | preview | chat)
-        const PANES = ['split-lib-editor', 'split-editor-preview', 'split-preview-chat'];
-        function attachSplitter(id, leftEl, rightEl) {
+        // Dynamic draggable pane splitters (works in any pane order; double-click resets widths)
+        function attachSplitter(id) {
           const el = document.getElementById(id);
-          if (!el || !leftEl || !rightEl) return;
-          let startX = 0, lw = 0, rw = 0;
+          if (!el) return;
+
+          el.addEventListener('dblclick', () => {
+            resetPaneWidths();
+            updateSplitters();
+          });
+
           el.addEventListener('mousedown', (e) => {
             e.preventDefault();
-            startX = e.clientX;
-            lw = leftEl.getBoundingClientRect().width;
-            rw = rightEl.getBoundingClientRect().width;
+            const spOrder = parseInt(el.style.order, 10) || 0;
+            const ordered = getOrderedPanes().filter(isPaneVisible);
+            let leftEl = null;
+            let rightEl = null;
+            for (const p of ordered) {
+              const pOrder = parseInt(p.style.order, 10) || 0;
+              if (pOrder < spOrder) leftEl = p;
+              else if (pOrder > spOrder && !rightEl) rightEl = p;
+            }
+            if (!leftEl || !rightEl) return;
+
+            const startX = e.clientX;
+            const lw = leftEl.getBoundingClientRect().width;
+            const rw = rightEl.getBoundingClientRect().width;
+            const minWidthFor = (p) => (p === chatSidebar ? 220 : p === libraryPanel ? 120 : 140);
+            const minL = minWidthFor(leftEl);
+            const minR = minWidthFor(rightEl);
+            const total = lw + rw;
+
             el.classList.add('dragging');
+            document.body.style.userSelect = 'none';
+            document.body.style.cursor = 'col-resize';
+
             const move = (ev) => {
               const dx = ev.clientX - startX;
-              leftEl.style.flex = 'none';
-              leftEl.style.width = Math.max(60, lw + dx) + 'px';
-              rightEl.style.flex = 'none';
-              rightEl.style.width = Math.max(60, rw - dx) + 'px';
+              const newL = Math.max(minL, Math.min(total - minR, lw + dx));
+              const newR = total - newL;
+              leftEl.style.flex = `0 0 ${Math.round(newL)}px`;
+              leftEl.style.width = `${Math.round(newL)}px`;
+              rightEl.style.flex = `0 0 ${Math.round(newR)}px`;
+              rightEl.style.width = `${Math.round(newR)}px`;
             };
             const up = () => {
               el.classList.remove('dragging');
               document.removeEventListener('mousemove', move);
               document.removeEventListener('mouseup', up);
               document.body.style.userSelect = '';
-              refreshOutline(); renderTagBar();
+              document.body.style.cursor = '';
             };
             document.addEventListener('mousemove', move);
             document.addEventListener('mouseup', up);
-            document.body.style.userSelect = 'none';
           });
         }
-        attachSplitter('split-lib-editor', libraryPanel, editorPane);
-        attachSplitter('split-editor-preview', editorPane, previewPane);
-        attachSplitter('split-preview-chat', previewPane, chatSidebar);
+        attachSplitter('split-lib-editor');
+        attachSplitter('split-editor-preview');
+        attachSplitter('split-preview-chat');
+        window.addEventListener('resize', () => {
+          // Keep flexible panes fitting inside resized window
+          if (isPaneVisible(editorPane) && isPaneVisible(previewPane)) {
+            editorPane.style.flex = '1 1 0';
+            editorPane.style.width = '';
+            previewPane.style.flex = '1 1 0';
+            previewPane.style.width = '';
+          }
+          updateSplitters();
+        });
       }
 
       init();
