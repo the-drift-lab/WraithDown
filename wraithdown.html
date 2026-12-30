@@ -912,7 +912,7 @@
         <span id="stat-saved">Saved locally</span>
       </div>
       <div class="status-right">
-        <span id="llm-provider-status">Local LLM Provider</span>
+        <span id="llm-provider-status">Starting Ghostwriter...</span>
       </div>
     </footer>
   </div>
@@ -1019,7 +1019,7 @@
         <!-- Update Manager Section -->
         <hr style="border:0; height:1px; background:#2a2a2e; margin:8px 0;">
         <h3 style="margin-top:4px; font-size:15px; color:#b8bcc4;">🔄 App Updates</h3>
-        <p id="update-status" style="font-size:12.5px; color:#9a9aa2; margin:0 0 6px;">Current version: v1.0.9</p>
+        <p id="update-status" style="font-size:12.5px; color:#9a9aa2; margin:0 0 6px;">Current version: v1.0.10</p>
         <button class="btn btn-secondary" id="btn-check-updates" style="width:auto; padding:4px 12px; font-size:13px;">Check Now</button>
       </div>
       <div class="modal-footer">
@@ -1349,7 +1349,7 @@ When evaluating response curves across multiple inhibitor concentrations, precis
       }
 
       // 2. View Controller & Workspace Layout
-      const APP_VERSION = '1.0.9';
+      const APP_VERSION = '1.0.10';
       const GITHUB_REPO = 'the-drift-lab/WraithDown';
 
       function getOrderedPanes() {
@@ -1807,29 +1807,85 @@ When evaluating response curves across multiple inhibitor concentrations, precis
       }
 
       function detectLLMProvider() {
-        // Simple check to see if Ollama is running on localhost:11434
-        fetch('/api/native/ollama-models')
+        const statusEl = document.getElementById('llm-provider-status');
+        if (!statusEl) return;
+        if (currentModel === '__none__') {
+          statusEl.textContent = 'AI Off';
+          return;
+        }
+        if (currentModel === '__local__') {
+          // Bundled Ghostwriter status is updated live by pollGhostStatus()
+          statusEl.textContent = 'Starting Ghostwriter...';
+          return;
+        }
+        fetch('/api/native/models')
           .then(res => res.ok ? res.json() : Promise.reject())
           .then(data => {
             const models = Array.isArray(data.models) ? data.models.length : 0;
             if (models > 0) {
-              document.getElementById('llm-provider-status').textContent = `Local LLM (${models} model${models === 1 ? '' : 's'})`;
+              statusEl.textContent = `Local LLM (${models} model${models === 1 ? '' : 's'})`;
             } else {
-              document.getElementById('llm-provider-status').textContent = 'No Local LLM Found';
+              statusEl.textContent = `Custom Model (${currentModel})`;
             }
           })
           .catch(() => {
-            document.getElementById('llm-provider-status').textContent = 'No Local LLM Found';
+            statusEl.textContent = `Custom Model (${currentModel})`;
           });
       }
 
-      // Poll the bundled Ghostwriter server status so the indicator goes green once ready.
+      // Poll the bundled Ghostwriter server status so the indicator reflects live state.
+      let ghostStatusTimer = null;
       function pollGhostStatus() {
-        fetch('/api/native/status')
+        if (ghostStatusTimer) { clearTimeout(ghostStatusTimer); ghostStatusTimer = null; }
+        const statusEl = document.getElementById('llm-provider-status');
+        const pillEl = document.getElementById('chat-model-indicator');
+
+        if (currentModel === '__none__') {
+          if (statusEl) statusEl.textContent = 'AI Off';
+          if (pillEl) pillEl.textContent = 'Off';
+          return;
+        }
+
+        fetch('/api/native/ghostwriter-status')
           .then(res => res.ok ? res.json() : Promise.reject())
-          .then(() => {})
-          .catch(() => {})
-          .finally(() => setTimeout(pollGhostStatus, 4000));
+          .then(data => {
+            let nextDelay = 3000;
+            if (currentModel !== '__local__') {
+              if (pillEl) pillEl.textContent = currentModel;
+              return;
+            }
+            if (data.ready || (data.port && data.port > 0)) {
+              if (statusEl) statusEl.textContent = '✦ Ghostwriter Ready (Qwen3-4B, Offline)';
+              if (pillEl) pillEl.textContent = 'Qwen3-4B · Offline';
+              nextDelay = 30000; // Ready — slow down polling
+            } else if (data.status === 'downloading') {
+              const pct = data.totalBytes > 0 ? Math.min(99, Math.round((data.downloadedBytes / data.totalBytes) * 100)) : 0;
+              const msg = pct > 0 ? `Downloading Ghostwriter (${pct}%)...` : 'Downloading Ghostwriter model...';
+              if (statusEl) statusEl.textContent = msg;
+              if (pillEl) pillEl.textContent = pct > 0 ? `Downloading ${pct}%` : 'Downloading...';
+              nextDelay = 1500;
+            } else if (data.status === 'extracting') {
+              if (statusEl) statusEl.textContent = 'Extracting Ghostwriter model...';
+              if (pillEl) pillEl.textContent = 'Extracting...';
+              nextDelay = 1500;
+            } else if (data.status === 'no-backend') {
+              if (statusEl) statusEl.textContent = 'Ghostwriter backend (llama-server) not found';
+              if (pillEl) pillEl.textContent = 'No Backend';
+              nextDelay = 15000;
+            } else if (data.status === 'offline' || data.status === 'download-failed') {
+              if (statusEl) statusEl.textContent = 'Ghostwriter offline (connect once to download model)';
+              if (pillEl) pillEl.textContent = 'Offline';
+              nextDelay = 15000;
+            } else {
+              if (statusEl) statusEl.textContent = 'Starting Ghostwriter...';
+              if (pillEl) pillEl.textContent = 'Starting...';
+              nextDelay = 1500;
+            }
+            ghostStatusTimer = setTimeout(pollGhostStatus, nextDelay);
+          })
+          .catch(() => {
+            ghostStatusTimer = setTimeout(pollGhostStatus, 5000);
+          });
       }
 
       function modelDisplayName(name) {
@@ -1849,6 +1905,8 @@ When evaluating response curves across multiple inhibitor concentrations, precis
         if (sidebar) {
           sidebar.style.display = (modelName === '__none__') ? 'none' : '';
         }
+        detectLLMProvider();
+        pollGhostStatus();
       }
 
       // 5. Ghostwriter Chat Logic

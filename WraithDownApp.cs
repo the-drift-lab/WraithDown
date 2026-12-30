@@ -602,19 +602,23 @@ namespace WraithDownApp
                     return;
                 }
 
-                if (path == "/api/native/models")
+                if (path == "/api/native/models" || path == "/api/native/ollama-models")
                 {
                     List<string> models = DiscoverLocalModels();
-                    string providerName = DetectProviderName();
+                    if (GhostwriterServer.Port > 0 && !models.Contains(GhostwriterServer.UiModelId))
+                        models.Insert(0, GhostwriterServer.UiModelId);
+                    string providerName = GhostwriterServer.Port > 0 ? "ghostwriter" : DetectProviderName();
                     WriteHttpResponse(stream, "200 OK", "application/json", Encoding.UTF8.GetBytes(_json.Serialize(new Dictionary<string, object> { { "models", models }, { "provider", providerName } })));
                     return;
                 }
 
-                if (path == "/api/native/ghostwriter-status")
+                if (path == "/api/native/ghostwriter-status" || path == "/api/native/status")
                 {
                     WriteHttpResponse(stream, "200 OK", "application/json", Encoding.UTF8.GetBytes(_json.Serialize(new Dictionary<string, object> {
                         { "status", GhostwriterServer.Status },
+                        { "ready", GhostwriterServer.Port > 0 },
                         { "port", GhostwriterServer.Port },
+                        { "model", GhostwriterServer.ModelName },
                         { "downloadedBytes", GhostwriterServer.DownloadedBytes },
                         { "totalBytes", GhostwriterServer.TotalBytes }
                     })));
