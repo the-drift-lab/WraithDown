@@ -720,6 +720,31 @@
     .v-splitter:hover::after, .v-splitter.dragging::after { opacity: 1; background: var(--accent); }
     .v-splitter:hover, .v-splitter.dragging { background: var(--accent-glow); }
 
+    /* Proactive Ghostwriter Live Interjection Card */
+    .chat-msg.interjection {
+      border-left: 3px solid var(--accent);
+      background: rgba(139, 92, 246, 0.08);
+    }
+    .chat-msg.interjection .msg-author {
+      color: var(--accent);
+    }
+    .interjection-suggestion {
+      margin-top: 8px;
+      padding: 8px 10px;
+      background: var(--bg-base);
+      border: 1px solid var(--border-subtle);
+      border-radius: 5px;
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      white-space: pre-wrap;
+      color: var(--text-main);
+    }
+    #btn-live-watch.watching {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--accent-glow);
+    }
+
     #library-panel {
       width: 230px; min-width: 90px; flex: none; background: var(--bg-surface); border-right: 1px solid var(--border-subtle);
       display: flex; flex-direction: column; padding: 10px; gap: 8px; transition: margin-left 0.2s ease;
@@ -866,7 +891,10 @@
       <aside id="chat-sidebar">
         <div class="chat-header">
           <span class="chat-title">✦ Ghostwriter</span>
-          <span id="chat-model-indicator"></span>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <button id="btn-live-watch" class="btn watching" style="padding:2px 7px; font-size:0.68rem;" title="Live Watch: Ghostwriter monitors your typing and interjects when it spots errors or improvements">👁 Live</button>
+            <span id="chat-model-indicator"></span>
+          </div>
         </div>
 
         <!-- Quick Action Chips (Aware of Document & Selection) -->
@@ -882,7 +910,7 @@
         <div id="chat-messages">
           <div class="chat-msg assistant">
             <span class="msg-author">Ghostwriter</span>
-            <div class="msg-body">Hello! I am your Ghostwriter AI assistant. I have full real-time awareness of your markdown document and your highlighted selections. Ask me to refine, expand, research, outline, or proofread your work.</div>
+            <div class="msg-body">Hello! I am your Ghostwriter AI assistant. I watch your typing live (toggle <b>👁 Live</b> above) and will interject when I spot typos, errors, or clearer phrasing—or ask me directly to refine, expand, outline, or proofread your document.</div>
           </div>
         </div>
 
@@ -1019,7 +1047,7 @@
         <!-- Update Manager Section -->
         <hr style="border:0; height:1px; background:#2a2a2e; margin:8px 0;">
         <h3 style="margin-top:4px; font-size:15px; color:#b8bcc4;">🔄 App Updates</h3>
-        <p id="update-status" style="font-size:12.5px; color:#9a9aa2; margin:0 0 6px;">Current version: v1.0.10</p>
+        <p id="update-status" style="font-size:12.5px; color:#9a9aa2; margin:0 0 6px;">Current version: v1.0.11</p>
         <button class="btn btn-secondary" id="btn-check-updates" style="width:auto; padding:4px 12px; font-size:13px;">Check Now</button>
       </div>
       <div class="modal-footer">
@@ -1207,7 +1235,8 @@ Also supported: sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, gantt
         FONT_SIZE: 'wraithdown_font_size_v4',
         LINE_HEIGHT: 'wraithdown_line_height_v4',
         SIDEBAR: 'wraithdown_sidebar_v4',
-        PANE_ORDER: 'wraithdown_pane_order_v4'
+        PANE_ORDER: 'wraithdown_pane_order_v4',
+        LIVE_WATCH: 'wraithdown_live_watch_v4'
       };
 
       const DEFAULT_ENDPOINT = ''; // empty means auto-detect local LLM (Ollama or OpenAI)
@@ -1349,7 +1378,7 @@ When evaluating response curves across multiple inhibitor concentrations, precis
       }
 
       // 2. View Controller & Workspace Layout
-      const APP_VERSION = '1.0.10';
+      const APP_VERSION = '1.0.11';
       const GITHUB_REPO = 'the-drift-lab/WraithDown';
 
       function getOrderedPanes() {
@@ -1932,8 +1961,10 @@ When evaluating response curves across multiple inhibitor concentrations, precis
 
       async function sendChatMessage(userText) {
         if (!userText || !userText.trim() || isStreaming) return;
+        if (isStreaming) return;
         const text = userText.trim();
         chatTextarea.value = '';
+        if (liveReviewAbort) { try { liveReviewAbort.abort(); } catch (_) {} liveReviewAbort = null; }
 
         appendMessage('user', text);
 
@@ -2020,16 +2051,16 @@ Provide clean markdown output that can be directly accepted and injected into th
                 bodyEl.textContent = responseAccumulator;
               }
             }
+          }
 
-            // Flush any remaining buffered partial chunk that lacked a trailing newline
-            if (buffer.trim().length > 0) {
-              try {
-                const parsed = JSON.parse(buffer);
-                const chunk = parsed.response ?? parsed.message?.content ?? '';
-                if (chunk) responseAccumulator += chunk;
-              } catch (_) {
-                responseAccumulator += buffer.trim();
-              }
+          // Flush any remaining buffered partial chunk that lacked a trailing newline
+          if (buffer.trim().length > 0) {
+            try {
+              const parsed = JSON.parse(buffer.trim());
+              const chunk = parsed.response ?? parsed.message?.content ?? '';
+              if (chunk) responseAccumulator += chunk;
+            } catch (_) {
+              responseAccumulator += buffer.trim();
             }
           }
 
@@ -2214,10 +2245,204 @@ Provide clean markdown output that can be directly accepted and injected into th
 
       // 8. Editor Input & Auto-Save
       let outlineTimer = null;
+      // 5b. Live Typing Watcher & Proactive Ghostwriter Interjections
+      const btnLiveWatch = document.getElementById('btn-live-watch');
+      let liveWatchEnabled = localStorage.getItem(STORAGE_KEYS.LIVE_WATCH) !== 'off';
+      let liveReviewTimer = null;
+      let liveReviewAbort = null;
+      let lastReviewedParagraph = '';
+      let isLiveReviewing = false;
+      const LIVE_REVIEW_DEBOUNCE_MS = 3500;
+
+      function updateLiveWatchUI() {
+        if (!btnLiveWatch) return;
+        btnLiveWatch.classList.toggle('watching', liveWatchEnabled);
+        btnLiveWatch.textContent = liveWatchEnabled ? (isLiveReviewing ? '👁 Reviewing...' : '👁 Live') : '👁 Live: Off';
+      }
+
+      function getActiveParagraph() {
+        const text = editorTextarea.value;
+        const pos = editorTextarea.selectionStart || 0;
+        let start = text.lastIndexOf('\n\n', Math.max(0, pos - 1));
+        start = start === -1 ? 0 : start + 2;
+        let end = text.indexOf('\n\n', pos);
+        if (end === -1) end = text.length;
+        return { text: text.slice(start, end).trim(), start, end };
+      }
+
+      function scheduleLiveReview() {
+        if (liveReviewTimer) { clearTimeout(liveReviewTimer); liveReviewTimer = null; }
+        if (liveReviewAbort) { try { liveReviewAbort.abort(); } catch (_) {} liveReviewAbort = null; }
+        if (!liveWatchEnabled || currentModel === '__none__' || isStreaming) return;
+        liveReviewTimer = setTimeout(runLiveReview, LIVE_REVIEW_DEBOUNCE_MS);
+      }
+
+      function appendInterjection(noteText, suggestionText, paraSnapshot) {
+        const wrap = document.createElement('div');
+        wrap.className = 'chat-msg assistant interjection';
+
+        const author = document.createElement('span');
+        author.className = 'msg-author';
+        author.textContent = '✦ Ghostwriter Live Note';
+        wrap.appendChild(author);
+
+        const body = document.createElement('div');
+        body.className = 'msg-body';
+        body.textContent = noteText;
+        wrap.appendChild(body);
+
+        if (suggestionText) {
+          const sug = document.createElement('div');
+          sug.className = 'interjection-suggestion';
+          sug.textContent = suggestionText;
+          wrap.appendChild(sug);
+        }
+
+        const actions = document.createElement('div');
+        actions.className = 'msg-actions';
+
+        if (suggestionText) {
+          const btnApply = document.createElement('button');
+          btnApply.className = 'btn btn-primary';
+          btnApply.style.fontSize = '0.68rem';
+          btnApply.textContent = 'Apply Suggestion';
+          btnApply.onclick = () => {
+            const val = editorTextarea.value;
+            const idx = val.indexOf(paraSnapshot);
+            if (idx !== -1) {
+              editorTextarea.value = val.slice(0, idx) + suggestionText + val.slice(idx + paraSnapshot.length);
+              lastReviewedParagraph = suggestionText.trim();
+              renderPreview();
+              updateWordCount();
+              scheduleAutoSave();
+            } else {
+              insertAtCursor(suggestionText);
+            }
+            wrap.remove();
+          };
+          actions.appendChild(btnApply);
+        }
+
+        const btnDismiss = document.createElement('button');
+        btnDismiss.className = 'btn';
+        btnDismiss.style.fontSize = '0.68rem';
+        btnDismiss.textContent = 'Dismiss';
+        btnDismiss.onclick = () => wrap.remove();
+        actions.appendChild(btnDismiss);
+
+        wrap.appendChild(actions);
+        chatMessages.appendChild(wrap);
+        chatMessages.scrollTop = chatMessages.scrollHeight;
+      }
+
+      async function runLiveReview() {
+        if (!liveWatchEnabled || currentModel === '__none__' || isStreaming || isLiveReviewing) return;
+        const para = getActiveParagraph();
+        if (!para.text || para.text.length < 35) return;
+        // Skip if paragraph hasn't meaningfully changed since last review
+        if (para.text === lastReviewedParagraph) return;
+        if (lastReviewedParagraph && Math.abs(para.text.length - lastReviewedParagraph.length) < 12 &&
+            (para.text.startsWith(lastReviewedParagraph.slice(0, 30)) && lastReviewedParagraph.startsWith(para.text.slice(0, 30)))) {
+          return;
+        }
+
+        lastReviewedParagraph = para.text;
+        const fullDoc = editorTextarea.value;
+        const ctxStart = Math.max(0, para.start - 600);
+        const ctxEnd = Math.min(fullDoc.length, para.end + 400);
+        const surrounding = fullDoc.slice(ctxStart, ctxEnd);
+
+        const reviewPrompt =
+`You are Ghostwriter, a live writing editor watching the author type in real time.
+Review ONLY the [Active Paragraph] below (use [Surrounding Context] only for continuity).
+Interject ONLY if there is a clear typo, grammar/spelling error, factual/logical mistake, broken markdown, or a concrete way to make the phrasing noticeably clearer or stronger.
+If there is an issue or clear improvement, reply in this exact format:
+NOTE: <1-2 concise sentences explaining what is wrong or can be improved>
+SUGGESTION: <the improved version of the Active Paragraph only>
+
+If the Active Paragraph is already clear, accurate, and well-written, reply with ONLY the single word: OK
+
+[Surrounding Context]:
+${surrounding}
+
+[Active Paragraph]:
+${para.text}
+
+Response:`;
+
+        isLiveReviewing = true;
+        updateLiveWatchUI();
+        liveReviewAbort = new AbortController();
+
+        try {
+          const customEndpoint = settingsEndpoint.value.trim();
+          let endpoint = DEFAULT_ENDPOINT;
+          if (customEndpoint) endpoint = customEndpoint;
+          const fetchTarget = window.location.hostname === '127.0.0.1' ? '/api/native/ollama-generate' : endpoint;
+          const payload = window.location.hostname === '127.0.0.1'
+            ? { endpoint, model: currentModel, prompt: reviewPrompt, stream: true }
+            : { model: currentModel, prompt: reviewPrompt, stream: true };
+
+          const res = await fetch(fetchTarget, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: liveReviewAbort.signal
+          });
+          if (!res.ok) return;
+
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder('utf-8');
+          let buf = '';
+          let raw = '';
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            const lines = buf.split('\n');
+            buf = lines.pop() || '';
+            for (const line of lines) {
+              const clean = line.trim();
+              if (!clean) continue;
+              try {
+                const parsed = JSON.parse(clean);
+                raw += (parsed.response ?? parsed.message?.content ?? '');
+              } catch (_) {}
+            }
+          }
+          if (buf.trim()) {
+            try {
+              const parsed = JSON.parse(buf.trim());
+              raw += (parsed.response ?? parsed.message?.content ?? '');
+            } catch (_) {}
+          }
+
+          // Strip any reasoning tags and trim
+          const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+          if (!cleaned || /^ok\b[.!]*$/i.test(cleaned)) return;
+
+          const noteMatch = cleaned.match(/NOTE:\s*([\s\S]*?)(?=\nSUGGESTION:|$)/i);
+          const sugMatch = cleaned.match(/SUGGESTION:\s*([\s\S]*)$/i);
+          const noteText = noteMatch ? noteMatch[1].trim() : cleaned;
+          const suggestionText = sugMatch ? sugMatch[1].trim() : '';
+
+          if (noteText && !/^ok\b[.!]*$/i.test(noteText)) {
+            appendInterjection(noteText, suggestionText, para.text);
+          }
+        } catch (_) {
+          // Silent on abort/offline
+        } finally {
+          isLiveReviewing = false;
+          liveReviewAbort = null;
+          updateLiveWatchUI();
+        }
+      }
+
       function onEditorInput() {
         renderPreview();
         updateWordCount();
         scheduleAutoSave();
+        scheduleLiveReview();
         clearTimeout(outlineTimer);
         outlineTimer = setTimeout(refreshOutline, 400);
       }
@@ -2394,6 +2619,19 @@ Provide clean markdown output that can be directly accepted and injected into th
         viewSplit.addEventListener('click', () => setViewMode('split'));
         viewEditor.addEventListener('click', () => setViewMode('editor'));
         viewPreview.addEventListener('click', () => setViewMode('preview'));
+
+        // Live Watch toggle in Ghostwriter header
+        updateLiveWatchUI();
+        if (btnLiveWatch) {
+          btnLiveWatch.addEventListener('click', () => {
+            liveWatchEnabled = !liveWatchEnabled;
+            try { localStorage.setItem(STORAGE_KEYS.LIVE_WATCH, liveWatchEnabled ? 'on' : 'off'); } catch (_) {}
+            if (!liveWatchEnabled && liveReviewAbort) {
+              try { liveReviewAbort.abort(); } catch (_) {}
+            }
+            updateLiveWatchUI();
+          });
+        }
 
         // Ghostwriter sidebar toggle
         btnToggleChat.addEventListener('click', () => {
